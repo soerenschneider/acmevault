@@ -1,7 +1,18 @@
 package server
 
 import (
+	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/pem"
+	"errors"
+	"fmt"
+	"math/big"
 	"testing"
+	"time"
 
 	"github.com/go-acme/lego/v4/registration"
 	"github.com/soerenschneider/acmevault/internal/config"
@@ -9,24 +20,115 @@ import (
 	"github.com/stretchr/testify/mock"
 )
 
-func TestServerHappyPathRenewal(t *testing.T) {
-	dealer := &MockAcmeDealer{}
-	certStorage := &MockStorage{}
-	server := AcmeVault{
-		acmeClient:  dealer,
-		certStorage: certStorage,
-		domains:     []config.DomainsConfig{{Domain: "example.com"}},
+func TestObtainAndHandleCert(t *testing.T) {
+	domain := config.DomainsConfig{Domain: "example.com"}
+	obtained := &certstorage.AcmeCertificate{Domain: "example.com", Certificate: selfSignedCert(t, 90*24*time.Hour)}
+	renewed := &certstorage.AcmeCertificate{Domain: "example.com", Certificate: selfSignedCert(t, 90*24*time.Hour)}
+
+	tests := []struct {
+		name       string
+		stored     *certstorage.AcmeCertificate
+		readErr    error
+		wantObtain bool
+		wantRenew  bool
+		wantErr    bool
+	}{
+		{
+			name:       "no cert stored, obtain new cert",
+			readErr:    certstorage.ErrNotFound,
+			wantObtain: true,
+		},
+		{
+			name:       "invalid cert data stored, obtain new cert",
+			readErr:    fmt.Errorf("%w: could not parse", certstorage.ErrInvalidData),
+			wantObtain: true,
+		},
+		{
+			name:       "stored cert can not be parsed, obtain new cert",
+			stored:     &certstorage.AcmeCertificate{Domain: "example.com"},
+			wantObtain: true,
+		},
+		{
+			name:    "storage unavailable, do not obtain new cert",
+			readErr: errors.New("connection refused"),
+			wantErr: true,
+		},
+		{
+			name:    "permission denied, do not obtain new cert",
+			readErr: certstorage.ErrPermissionDenied,
+			wantErr: true,
+		},
+		{
+			name:      "stored cert expires soon, renew cert",
+			stored:    &certstorage.AcmeCertificate{Domain: "example.com", Certificate: selfSignedCert(t, 10*24*time.Hour)},
+			wantRenew: true,
+		},
+		{
+			name:   "stored cert still valid, do nothing",
+			stored: &certstorage.AcmeCertificate{Domain: "example.com", Certificate: selfSignedCert(t, 89*24*time.Hour)},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dealer := &MockAcmeDealer{}
+			certStorage := &MockStorage{}
+			server := AcmeVault{
+				acmeClient:  dealer,
+				certStorage: certStorage,
+				domains:     []config.DomainsConfig{domain},
+			}
+
+			certStorage.On("ReadPublicCertificateData", domain.Domain).Return(tt.stored, tt.readErr)
+			dealer.On("ObtainCert").Return(obtained, nil)
+			dealer.On("RenewCert").Return(renewed, nil)
+			certStorage.On("WriteCertificate", mock.Anything).Return(nil)
+
+			err := server.obtainAndHandleCert(context.Background(), domain)
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("obtainAndHandleCert() error = %v, wantErr %v", err, tt.wantErr)
+			}
+
+			if tt.wantObtain {
+				dealer.AssertCalled(t, "ObtainCert")
+				certStorage.AssertCalled(t, "WriteCertificate", obtained)
+			} else {
+				dealer.AssertNotCalled(t, "ObtainCert")
+			}
+
+			if tt.wantRenew {
+				dealer.AssertCalled(t, "RenewCert")
+				certStorage.AssertCalled(t, "WriteCertificate", renewed)
+			} else {
+				dealer.AssertNotCalled(t, "RenewCert")
+			}
+
+			if !tt.wantObtain && !tt.wantRenew {
+				certStorage.AssertNotCalled(t, "WriteCertificate", mock.Anything)
+			}
+		})
+	}
+}
+
+func selfSignedCert(t *testing.T, validFor time.Duration) []byte {
+	t.Helper()
+
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
 	}
 
-	old := &certstorage.AcmeCertificate{}
-	new := &certstorage.AcmeCertificate{}
-	certStorage.On("ReadPublicCertificateData", mock.Anything).Return(old, nil)
-	dealer.On("RenewCert").Return(new, nil)
-	certStorage.On("WriteCertificate", new).Return(nil)
-	err := server.obtainAndHandleCert(server.domains[0])
-	if err != nil {
-		t.Fail()
+	template := &x509.Certificate{
+		SerialNumber: big.NewInt(1),
+		Subject:      pkix.Name{CommonName: "example.com"},
+		NotBefore:    time.Now().Add(-time.Hour),
+		NotAfter:     time.Now().Add(validFor),
 	}
+	der, err := x509.CreateCertificate(rand.Reader, template, template, &key.PublicKey, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	return pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})
 }
 
 type MockAcmeDealer struct {
@@ -67,25 +169,25 @@ func (m *MockStorage) Authenticate() error {
 	return args.Error(0)
 }
 
-func (m *MockStorage) WriteCertificate(resource *certstorage.AcmeCertificate) error {
+func (m *MockStorage) WriteCertificate(_ context.Context, resource *certstorage.AcmeCertificate) error {
 	args := m.Called(resource)
 	return args.Error(0)
 }
 
-func (m *MockStorage) ReadPublicCertificateData(domain string) (*certstorage.AcmeCertificate, error) {
+func (m *MockStorage) ReadPublicCertificateData(_ context.Context, domain string) (*certstorage.AcmeCertificate, error) {
 	args := m.Called(domain)
 
 	if args.Get(0) == nil {
-		return nil, nil
+		return nil, args.Error(1)
 	}
 	return args.Get(0).(*certstorage.AcmeCertificate), args.Error(1)
 }
 
-func (m *MockStorage) ReadFullCertificateData(domain string) (*certstorage.AcmeCertificate, error) {
+func (m *MockStorage) ReadFullCertificateData(_ context.Context, domain string) (*certstorage.AcmeCertificate, error) {
 	args := m.Called(domain)
 
 	if args.Get(0) == nil {
-		return nil, nil
+		return nil, args.Error(1)
 	}
 	return args.Get(0).(*certstorage.AcmeCertificate), args.Error(1)
 }

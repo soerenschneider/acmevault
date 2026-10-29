@@ -28,15 +28,15 @@ type CertStorage interface {
 	Authenticate() error
 
 	// WriteCertificate writes the full certificate to the underlying storage.
-	WriteCertificate(resource *certstorage.AcmeCertificate) error
+	WriteCertificate(ctx context.Context, resource *certstorage.AcmeCertificate) error
 
 	// ReadPublicCertificateData reads the public portion of the certificate data (without the private key) from the
 	// storage subsystem. This is intended to be used by the server component that does not need to have permission
 	// to read the full certificate data.
-	ReadPublicCertificateData(domain string) (*certstorage.AcmeCertificate, error)
+	ReadPublicCertificateData(ctx context.Context, domain string) (*certstorage.AcmeCertificate, error)
 
 	// ReadFullCertificateData reads all data for a given certificate and is intended to be used by the client component.
-	ReadFullCertificateData(domain string) (*certstorage.AcmeCertificate, error)
+	ReadFullCertificateData(ctx context.Context, domain string) (*certstorage.AcmeCertificate, error)
 
 	// Logout cleans up and logs out of the storage subsystem.
 	Logout() error
@@ -80,7 +80,7 @@ func (c *AcmeVault) CheckCerts(ctx context.Context) error {
 			if ctx.Err() != nil {
 				return nil // context cancelled, skip remaining work
 			}
-			if err := c.obtainAndHandleCert(data); err != nil {
+			if err := c.obtainAndHandleCert(ctx, data); err != nil {
 				mu.Lock()
 				errs = multierr.Append(errs, err)
 				mu.Unlock()
@@ -93,24 +93,27 @@ func (c *AcmeVault) CheckCerts(ctx context.Context) error {
 	return errs
 }
 
-func (c *AcmeVault) obtainAndHandleCert(domain config.DomainsConfig) error {
-	read, err := c.certStorage.ReadPublicCertificateData(domain.Domain)
-	if err != nil || read == nil {
-		log.Error().Str("domain", domain.Domain).Err(err).Msg("Error reading cert data from storage")
-		log.Info().Str("domain", domain.Domain).Msg("Trying to obtain cert from configured ACME provider")
-		obtained, err := c.acmeClient.ObtainCert(domain)
-		metrics.CertificatesRetrieved.Inc()
-		if err != nil {
-			metrics.CertificatesRetrievalErrors.Inc()
-			return fmt.Errorf("obtaining cert for domain %s failed: %w", domain.Domain, err)
+func (c *AcmeVault) obtainAndHandleCert(ctx context.Context, domain config.DomainsConfig) error {
+	read, err := c.certStorage.ReadPublicCertificateData(ctx, domain.Domain)
+	if err != nil {
+		if errors.Is(err, certstorage.ErrNotFound) {
+			log.Info().Str("domain", domain.Domain).Msg("No cert data found in storage, obtaining new cert")
+			return c.obtainCert(ctx, domain)
 		}
-		return handleReceivedCert(obtained, c.certStorage)
+		if errors.Is(err, certstorage.ErrInvalidData) {
+			log.Warn().Str("domain", domain.Domain).Err(err).Msg("Invalid cert data in storage, obtaining new cert")
+			return c.obtainCert(ctx, domain)
+		}
+		// do not obtain a new cert on other errors, e.g. storage being unavailable, to not run into the ACME
+		// provider's rate limits
+		return fmt.Errorf("could not read cert data for domain %s: %w", domain.Domain, err)
 	}
 
 	log.Info().Str("domain", domain.Domain).Msg("Read cert data for domain")
 	renewCert, err := read.NeedsRenewal()
 	if err != nil {
-		log.Warn().Str("domain", domain.Domain).Msg("Could not determine cert lifetime")
+		log.Warn().Str("domain", domain.Domain).Err(err).Msg("Could not determine cert lifetime, obtaining new cert")
+		return c.obtainCert(ctx, domain)
 	}
 
 	if renewCert {
@@ -120,12 +123,23 @@ func (c *AcmeVault) obtainAndHandleCert(domain config.DomainsConfig) error {
 			metrics.CertificatesRenewErrors.Inc()
 			return fmt.Errorf("renewing cert failed for domain %s: %w", domain.Domain, err)
 		}
-		return handleReceivedCert(renewed, c.certStorage)
+		return handleReceivedCert(ctx, renewed, c.certStorage)
 	}
 	return nil
 }
 
-func handleReceivedCert(cert *certstorage.AcmeCertificate, storage CertStorage) error {
+func (c *AcmeVault) obtainCert(ctx context.Context, domain config.DomainsConfig) error {
+	log.Info().Str("domain", domain.Domain).Msg("Trying to obtain cert from configured ACME provider")
+	obtained, err := c.acmeClient.ObtainCert(domain)
+	metrics.CertificatesRetrieved.Inc()
+	if err != nil {
+		metrics.CertificatesRetrievalErrors.Inc()
+		return fmt.Errorf("obtaining cert for domain %s failed: %w", domain.Domain, err)
+	}
+	return handleReceivedCert(ctx, obtained, c.certStorage)
+}
+
+func handleReceivedCert(ctx context.Context, cert *certstorage.AcmeCertificate, storage CertStorage) error {
 	if cert == nil {
 		return errors.New("received empty cert, this is weird and should not happen")
 	}
@@ -137,7 +151,7 @@ func handleReceivedCert(cert *certstorage.AcmeCertificate, storage CertStorage) 
 		metrics.CertServerExpiryTimestamp.WithLabelValues(cert.Domain).Set(float64(expiry.Unix()))
 	}
 
-	err = storage.WriteCertificate(cert)
+	err = storage.WriteCertificate(ctx, cert)
 	if err != nil {
 		metrics.CertWriteError.WithLabelValues("server").Inc()
 		return fmt.Errorf("received valid certificate for domain %s but storing it failed: %w", cert.Domain, err)

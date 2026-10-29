@@ -23,6 +23,7 @@ const (
 
 var ErrNotFound = errors.New("not found")
 var ErrPermissionDenied = errors.New("permission denied")
+var ErrInvalidData = errors.New("invalid data")
 var rnd *rand.Rand = rand.New(rand.NewSource(time.Now().UnixNano())) // #nosec G404
 
 var ErrAccountNotFound = errors.New("account not found")

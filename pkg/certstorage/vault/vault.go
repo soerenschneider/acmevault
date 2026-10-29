@@ -39,49 +39,54 @@ func NewVaultBackend(vaultClient *api.Client, vaultConfig config.VaultConfig) (*
 	return vault, nil
 }
 
-func (vault *VaultBackend) WriteCertificate(resource *certstorage.AcmeCertificate) error {
+func (vault *VaultBackend) WriteCertificate(ctx context.Context, resource *certstorage.AcmeCertificate) error {
 	// save private key
 	privateKey := resource.PrivateKey
 	resource.PrivateKey = nil
 
 	data := certstorage.CertToMap(resource)
 	certPath := vault.getCertDataPath(resource.Domain)
-	err := vault.writeKv2Secret(certPath, data)
+	err := vault.writeKv2Secret(ctx, certPath, data)
 	if err != nil {
-		return fmt.Errorf("could not write certificate data for %s: %v", resource.Domain, err)
+		return fmt.Errorf("could not write certificate data for %s: %w", resource.Domain, err)
 	}
 
 	data = map[string]interface{}{
 		"private_key": privateKey,
 	}
 	secretPath := vault.getSecretDataPath(resource.Domain)
-	err = vault.writeKv2Secret(secretPath, data)
+	err = vault.writeKv2Secret(ctx, secretPath, data)
 	if err != nil {
-		return fmt.Errorf("could not write secrete data for domain %s: %v", resource.Domain, err)
+		return fmt.Errorf("could not write secret data for domain %s: %w", resource.Domain, err)
 	}
 
 	return nil
 }
 
-func (vault *VaultBackend) ReadPublicCertificateData(domain string) (*certstorage.AcmeCertificate, error) {
+func (vault *VaultBackend) ReadPublicCertificateData(ctx context.Context, domain string) (*certstorage.AcmeCertificate, error) {
 	certPath := vault.getCertDataPath(domain)
-	data, err := vault.readKv2Secret(certPath)
+	data, err := vault.readKv2Secret(ctx, certPath)
 	if err != nil {
-		return nil, fmt.Errorf("could not readKv2Secret public cert data from vault for domain %s: %v", domain, err)
+		return nil, fmt.Errorf("could not read public cert data from vault for domain %s: %w", domain, err)
 	}
-	return certstorage.MapToCert(data)
+
+	cert, err := certstorage.MapToCert(data)
+	if err != nil {
+		return nil, fmt.Errorf("%w: could not parse public cert data from vault for domain %s: %w", certstorage.ErrInvalidData, domain, err)
+	}
+	return cert, nil
 }
 
-func (vault *VaultBackend) ReadFullCertificateData(domain string) (*certstorage.AcmeCertificate, error) {
-	cert, err := vault.ReadPublicCertificateData(domain)
+func (vault *VaultBackend) ReadFullCertificateData(ctx context.Context, domain string) (*certstorage.AcmeCertificate, error) {
+	cert, err := vault.ReadPublicCertificateData(ctx, domain)
 	if err != nil {
 		return nil, err
 	}
 
 	privateKeyPath := vault.getSecretDataPath(domain)
-	data, err := vault.readKv2Secret(privateKeyPath)
+	data, err := vault.readKv2Secret(ctx, privateKeyPath)
 	if err != nil {
-		return nil, fmt.Errorf("could not readKv2Secret private data from vault for domain %s: %v", domain, err)
+		return nil, fmt.Errorf("could not read private data from vault for domain %s: %w", domain, err)
 	}
 
 	_, ok := data["private_key"]
@@ -116,13 +121,13 @@ func (vault *VaultBackend) WriteAccount(acmeRegistration certstorage.AcmeAccount
 
 	accountPath := vault.getAccountPath(acmeRegistration.Email)
 
-	err = vault.writeKv2Secret(accountPath, data)
+	err = vault.writeKv2Secret(context.Background(), accountPath, data)
 	return err
 }
 
 func (vault *VaultBackend) ReadAccount(hash string) (*certstorage.AcmeAccount, error) {
 	accountPath := vault.getAccountPath(hash)
-	data, err := vault.readKv2Secret(accountPath)
+	data, err := vault.readKv2Secret(context.Background(), accountPath)
 	if err != nil {
 		return nil, fmt.Errorf("could not readKv2Secret account from vault: %w", translateError(err))
 	}
@@ -176,15 +181,15 @@ func (vault *VaultBackend) ReadAwsCredentials() (aws.Credentials, error) {
 	return mapVaultAwsCredentialResponse(secret)
 }
 
-func (vault *VaultBackend) writeKv2Secret(secretPath string, data map[string]interface{}) error {
-	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+func (vault *VaultBackend) writeKv2Secret(ctx context.Context, secretPath string, data map[string]interface{}) error {
+	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	_, err := vault.client.KVv2(vault.conf.Kv2MountPath).Put(ctx, secretPath, data)
 	return err
 }
 
-func (vault *VaultBackend) readKv2Secret(path string) (map[string]interface{}, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+func (vault *VaultBackend) readKv2Secret(ctx context.Context, path string) (map[string]interface{}, error) {
+	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	secret, err := vault.client.KVv2(vault.conf.Kv2MountPath).Get(ctx, path)
 	if err != nil {
