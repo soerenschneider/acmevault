@@ -72,10 +72,9 @@ func parseCli() (configFile string) {
 // startTokenRenewal logs in to vault, keeps renewing the token in the background and blocks until the first
 // login succeeded.
 func startTokenRenewal(ctx context.Context, renewer *vault.TokenRenewer) {
-	appFatalErrors := make(chan error, 1)
 	vaultAuthReady := &sync.WaitGroup{}
 	vaultAuthReady.Add(1)
-	go renewer.StartTokenRenewal(ctx, vaultAuthReady, appFatalErrors)
+	go renewer.StartTokenRenewal(ctx, vaultAuthReady)
 
 	vaultLoginWait := make(chan struct{})
 	go func() {

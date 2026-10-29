@@ -17,10 +17,13 @@ const (
 	logComponent               = "token_rewewer"
 )
 
+const defaultLoginRetryInterval = 15 * time.Second
+
 type TokenRenewer struct {
-	client *vault.Client
-	auth   vault.AuthMethod
-	once   sync.Once
+	client             *vault.Client
+	auth               vault.AuthMethod
+	once               sync.Once
+	loginRetryInterval time.Duration
 }
 
 func NewTokenRenewer(client *vault.Client, auth vault.AuthMethod) (*TokenRenewer, error) {
@@ -33,60 +36,85 @@ func NewTokenRenewer(client *vault.Client, auth vault.AuthMethod) (*TokenRenewer
 	}
 
 	return &TokenRenewer{
-		client: client,
-		auth:   auth,
+		client:             client,
+		auth:               auth,
+		loginRetryInterval: defaultLoginRetryInterval,
 	}, nil
 }
 
-func (t *TokenRenewer) StartTokenRenewal(ctx context.Context, wg *sync.WaitGroup, vaultAuthError chan error) {
+// StartTokenRenewal logs in to Vault and keeps the token alive until ctx is cancelled. Once the first login
+// succeeded, wg.Done() is called. Failed logins are retried indefinitely.
+func (t *TokenRenewer) StartTokenRenewal(ctx context.Context, wg *sync.WaitGroup) {
 	t.once.Do(func() {
-		successfulLogin := false
-
-		for {
-			log.Info().Str("component", vaultTokenRenewerComponent).Msg("Logging in to VaultId")
-			vaultLoginResp, err := t.client.Auth().Login(ctx, t.auth)
-
+		ready := false
+		for ctx.Err() == nil {
+			loginResp, err := t.login(ctx)
 			if err != nil {
-				var respErr *vault.ResponseError
-				if errors.As(err, &respErr) {
-					log.Error().Str("component", vaultTokenRenewerComponent).Err(err).Int("status_code", respErr.StatusCode).Msgf("unable to authenticate to VaultId")
-					if respErr.StatusCode >= 400 && respErr.StatusCode <= 500 && !successfulLogin {
-						vaultAuthError <- respErr
-						successfulLogin = true
-					}
+				if !sleep(ctx, t.loginRetryInterval) {
+					return
 				}
-				metrics.VaultLoginErrors.Inc()
-				time.Sleep(15 * time.Second)
 				continue
 			}
-			if !successfulLogin {
-				// Only write to the channel once and close it afterwards
-				wg.Done()
-				successfulLogin = true
-			}
-			metrics.VaultLogins.Inc()
 
-			tokenErr := manageTokenLifecycle(ctx, t.client, vaultLoginResp)
-			if tokenErr != nil {
-				metrics.VaultTokenRenewErrors.Inc()
-				log.Error().Str(logComponent, vaultTokenRenewerComponent).Err(err).Msgf("unable to start managing token lifecycle")
-			} else {
-				metrics.VaultTokenRenewals.Inc()
+			if !ready {
+				wg.Done()
+				ready = true
+			}
+
+			if err := t.manageTokenLifecycle(ctx, loginResp); err != nil {
+				log.Error().Str(logComponent, vaultTokenRenewerComponent).Err(err).Msg("unable to start managing token lifecycle")
+				if !sleep(ctx, t.loginRetryInterval) {
+					return
+				}
 			}
 		}
 	})
 }
 
+func (t *TokenRenewer) login(ctx context.Context) (*vault.Secret, error) {
+	log.Info().Str(logComponent, vaultTokenRenewerComponent).Msg("Logging in to Vault")
+	loginResp, err := t.client.Auth().Login(ctx, t.auth)
+	if err != nil {
+		if ctx.Err() != nil {
+			return nil, err
+		}
+
+		metrics.VaultLoginErrors.Inc()
+		event := log.Error().Str(logComponent, vaultTokenRenewerComponent).Err(err)
+		if respErr, ok := errors.AsType[*vault.ResponseError](err); ok {
+			event = event.Int("status_code", respErr.StatusCode)
+		}
+		event.Msg("unable to authenticate to Vault")
+		return nil, err
+	}
+
+	metrics.VaultLogins.Inc()
+	return loginResp, nil
+}
+
+// sleep waits for the given duration and returns false if ctx has been cancelled in the meantime.
+func sleep(ctx context.Context, duration time.Duration) bool {
+	select {
+	case <-ctx.Done():
+		return false
+	case <-time.After(duration):
+		return true
+	}
+}
+
 // Starts token lifecycle management. Returns only fatal errors as errors,
 // otherwise returns nil so we can attempt login again.
-func manageTokenLifecycle(ctx context.Context, client *vault.Client, token *vault.Secret) error {
+func (t *TokenRenewer) manageTokenLifecycle(ctx context.Context, token *vault.Secret) error {
 	renew := token.Auth.Renewable // You may notice a different top-level field called Renewable. That one is used for dynamic secrets renewal, not token renewal.
 	if !renew {
-		log.Warn().Msg("Token is not configured to be renewable. Re-attempting login.")
+		// wait for most of the token's lifetime to not log in again immediately
+		wait := time.Duration(token.Auth.LeaseDuration) * time.Second * 2 / 3
+		log.Warn().Str(logComponent, vaultTokenRenewerComponent).Msgf("Token is not configured to be renewable. Re-attempting login in %s.", wait)
+		sleep(ctx, max(wait, t.loginRetryInterval))
 		return nil
 	}
 
-	watcher, err := client.NewLifetimeWatcher(&vault.LifetimeWatcherInput{
+	watcher, err := t.client.NewLifetimeWatcher(&vault.LifetimeWatcherInput{
 		Secret:    token,
 		Increment: 3600, // Learn more about this optional value in https://www.vaultproject.io/docs/concepts/lease#lease-durations-and-renewal
 	})
@@ -107,6 +135,7 @@ func manageTokenLifecycle(ctx context.Context, client *vault.Client, token *vaul
 		// needs to attempt to log in again.
 		case err := <-watcher.DoneCh():
 			if err != nil {
+				metrics.VaultTokenRenewErrors.Inc()
 				log.Error().Str(logComponent, vaultTokenRenewerComponent).Err(err).Msg("Failed to renew token, re-attempting login.")
 				return nil
 			}
@@ -116,6 +145,7 @@ func manageTokenLifecycle(ctx context.Context, client *vault.Client, token *vaul
 
 		// Successfully completed renewal
 		case renewal := <-watcher.RenewCh():
+			metrics.VaultTokenRenewals.Inc()
 			metrics.TokenTtl.Set(float64(renewal.Secret.Auth.LeaseDuration))
 			log.Info().Str(logComponent, vaultTokenRenewerComponent).Int("token_ttl", renewal.Secret.Auth.LeaseDuration).Msgf("Successfully renewed token")
 		}
