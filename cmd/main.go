@@ -118,27 +118,32 @@ func run(conf config.AcmeVaultConfig, deps *deps) {
 	acmeVault, err := server.New(conf.Domains, acmeClient, deps.storage)
 	dieOnError(err, "Couldn't build server")
 
-	if err := acmeVault.CheckCerts(ctx); err != nil {
-		log.Error().Err(err).Msg("error checking certs")
+	// cancel immediately on a signal, so that a running check is aborted as well
+	go func() {
+		<-done
+		log.Info().Msg("Received signal, quitting")
+		cancel()
+	}()
+
+	checkCerts := func() {
+		if err := acmeVault.CheckCerts(ctx); err != nil && ctx.Err() == nil {
+			log.Error().Err(err).Msg("error checking certs")
+		}
 	}
 
-	stop := false
-	for !stop {
+	checkCerts()
+	for ctx.Err() == nil {
 		select {
 		case <-ticker.C:
-			err := acmeVault.CheckCerts(ctx)
-			if err != nil {
-				log.Error().Err(err).Msg("error checking certs")
-			}
-		case <-done:
-			log.Info().Msg("Received signal, quitting")
-			if err := deps.storage.Logout(); err != nil {
-				log.Warn().Err(err).Msg("Logging out failed")
-			}
-			cancel()
-			ticker.Stop()
-			stop = true
+			checkCerts()
+		case <-ctx.Done():
 		}
+	}
+
+	// only log out after all work that uses the token has been cancelled
+	ticker.Stop()
+	if err := deps.storage.Logout(); err != nil {
+		log.Warn().Err(err).Msg("Logging out failed")
 	}
 
 	log.Info().Msg("Done, bye!")
