@@ -6,6 +6,7 @@ linters:
     - bodyclose
     - cyclop
     - gosec
+    - errorlint
   exclusions:
     rules:
       - path: _test\.go

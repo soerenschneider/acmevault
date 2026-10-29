@@ -78,7 +78,7 @@ func NewGoLegoDealer(accountStorage AccountStorage, conf config.AcmeVaultConfig,
 	if registerNewAccount {
 		registration, err := l.RegisterAccount()
 		if err != nil {
-			return nil, fmt.Errorf("can not register new account: %v", err)
+			return nil, fmt.Errorf("can not register new account: %w", err)
 		}
 		account.Registration = registration
 		if err = accountStorage.WriteAccount(*account); err != nil {
@@ -92,7 +92,7 @@ func NewGoLegoDealer(accountStorage AccountStorage, conf config.AcmeVaultConfig,
 	}
 
 	if err := l.client.Challenge.SetDNS01Provider(dnsProvider, opts...); err != nil {
-		return nil, fmt.Errorf("could not set dns challenge: %v", err)
+		return nil, fmt.Errorf("could not set dns challenge: %w", err)
 	}
 
 	return l, nil

@@ -38,7 +38,7 @@ func (m *DynamicCredentialsProvider) Retrieve(ctx context.Context) (aws.Credenti
 	log.Info().Msg("Trying to read AWS credentials from Vault")
 	cred, err := m.vault.ReadAwsCredentials()
 	if err != nil {
-		return aws.Credentials{}, fmt.Errorf("could not login at vault: %v", err)
+		return aws.Credentials{}, fmt.Errorf("could not login at vault: %w", err)
 	}
 
 	m.expiry = cred.Expires

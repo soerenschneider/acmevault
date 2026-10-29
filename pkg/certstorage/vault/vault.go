@@ -97,7 +97,7 @@ func (vault *VaultBackend) ReadFullCertificateData(ctx context.Context, domain s
 	privRaw := fmt.Sprintf("%s", data["private_key"])
 	priv, err := base64.StdEncoding.DecodeString(privRaw)
 	if err != nil {
-		return nil, fmt.Errorf("can not decode private key: %v", err)
+		return nil, fmt.Errorf("can not decode private key: %w", err)
 	}
 	cert.PrivateKey = priv
 
@@ -136,11 +136,11 @@ func (vault *VaultBackend) ReadAccount(hash string) (*certstorage.AcmeAccount, e
 	accountData := fmt.Sprintf("%v", data[certstorage.VaultAccountKeyAccount])
 	accountJson, err := base64.StdEncoding.DecodeString(accountData)
 	if err != nil {
-		return nil, fmt.Errorf("couldn't decode string: %v", err)
+		return nil, fmt.Errorf("couldn't decode string: %w", err)
 	}
 
 	if err = json.Unmarshal(accountJson, &account); err != nil {
-		return nil, fmt.Errorf("couldn't unmarshal json: %v", err)
+		return nil, fmt.Errorf("couldn't unmarshal json: %w", err)
 	}
 
 	registration := &registration.Resource{
@@ -150,7 +150,7 @@ func (vault *VaultBackend) ReadAccount(hash string) (*certstorage.AcmeAccount, e
 
 	decodedKey, err := certstorage.FromPem([]byte(fmt.Sprintf("%v", data[certstorage.VaultAccountKeyKey])))
 	if err != nil {
-		return nil, fmt.Errorf("can not decode pem private key: %vault", err)
+		return nil, fmt.Errorf("can not decode pem private key: %w", err)
 	}
 	conf := certstorage.AcmeAccount{
 		Email:        fmt.Sprintf("%v", data[certstorage.VaultAccountKeyEmail]),
@@ -175,7 +175,7 @@ func (vault *VaultBackend) ReadAwsCredentials() (aws.Credentials, error) {
 	secret, err := vault.client.Logical().Read(path)
 	if err != nil {
 		metrics.AwsDynCredentialsRequestErrors.Inc()
-		return aws.Credentials{}, fmt.Errorf("could not gather dynamic credentials: %v", err)
+		return aws.Credentials{}, fmt.Errorf("could not gather dynamic credentials: %w", err)
 	}
 
 	return mapVaultAwsCredentialResponse(secret)
@@ -212,8 +212,8 @@ func translateError(err error) error {
 		return certstorage.ErrNotFound
 	}
 
-	vaultErr, ok := err.(*api.ResponseError)
-	if !ok {
+	var vaultErr *api.ResponseError
+	if !errors.As(err, &vaultErr) {
 		return err
 	}
 

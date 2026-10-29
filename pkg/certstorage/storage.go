@@ -53,7 +53,7 @@ func niceTimeLeft(duration time.Duration) string {
 func (cert *AcmeCertificate) NeedsRenewal() (bool, error) {
 	expiry, err := cert.GetExpiryTimestamp()
 	if err != nil {
-		return false, fmt.Errorf("could not determine cert expiry for domain '%s': %v", cert.Domain, err)
+		return false, fmt.Errorf("could not determine cert expiry for domain '%s': %w", cert.Domain, err)
 	}
 
 	metrics.CertServerExpiryTimestamp.WithLabelValues(cert.Domain).Set(float64(expiry.Unix()))
@@ -78,7 +78,7 @@ func (cert *AcmeCertificate) GetExpiryTimestamp() (time.Time, error) {
 
 	parsed, err := x509.ParseCertificates(block.Bytes)
 	if err != nil {
-		return time.Time{}, fmt.Errorf("could not parse certificate: %v", err)
+		return time.Time{}, fmt.Errorf("could not parse certificate: %w", err)
 	}
 
 	if len(parsed) == 0 {

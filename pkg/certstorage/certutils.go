@@ -69,7 +69,7 @@ func MapToCert(data map[string]interface{}) (*AcmeCertificate, error) {
 		privRaw := fmt.Sprintf("%s", data[vaultCertKeyPrivateKey])
 		priv, err := base64.StdEncoding.DecodeString(privRaw)
 		if err != nil {
-			return nil, fmt.Errorf("can not decode private key: %v", err)
+			return nil, fmt.Errorf("can not decode private key: %w", err)
 		}
 		res.PrivateKey = priv
 	}
@@ -77,14 +77,14 @@ func MapToCert(data map[string]interface{}) (*AcmeCertificate, error) {
 	certRaw := fmt.Sprintf("%s", data[vaultCertKeyCert])
 	cert, err := base64.StdEncoding.DecodeString(certRaw)
 	if err != nil {
-		return nil, fmt.Errorf("can not decode certificate: %v", err)
+		return nil, fmt.Errorf("can not decode certificate: %w", err)
 	}
 	res.Certificate = cert
 
 	issuerRaw := fmt.Sprintf("%s", data[vaultCertKeyIssuer])
 	issuer, err := base64.StdEncoding.DecodeString(issuerRaw)
 	if err != nil {
-		return nil, fmt.Errorf("can not decode issuer cert: %v", err)
+		return nil, fmt.Errorf("can not decode issuer cert: %w", err)
 	}
 	res.IssuerCertificate = issuer
 
