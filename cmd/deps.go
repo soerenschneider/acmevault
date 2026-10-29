@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"fmt"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -51,6 +52,9 @@ func buildDeps(conf config.AcmeVaultConfig) *deps {
 		log.Info().Msg("Building Vault auth auto renew wrapper...")
 		deps.vaultTokenRenewer, err = vault.NewTokenRenewer(vaultClient, deps.vaultAuth)
 		dieOnError(err, "could not build token auth")
+	} else {
+		_, err = vaultClient.Auth().Login(context.Background(), deps.vaultAuth)
+		dieOnError(err, "could not login to vault")
 	}
 
 	deps.storage, err = vault.NewVaultBackend(vaultClient, conf.Vault)

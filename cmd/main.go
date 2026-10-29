@@ -93,23 +93,26 @@ func run(conf config.AcmeVaultConfig, deps *deps) {
 		syscall.SIGTERM,
 		syscall.SIGQUIT)
 
-	appFatalErrors := make(chan error, 1)
-	vaultAuthReady := &sync.WaitGroup{}
-	vaultAuthReady.Add(1)
-	go deps.vaultTokenRenewer.StartTokenRenewal(ctx, vaultAuthReady, appFatalErrors)
+	// auth methods without automatic renewal already logged in while building the deps
+	if deps.vaultTokenRenewer != nil {
+		appFatalErrors := make(chan error, 1)
+		vaultAuthReady := &sync.WaitGroup{}
+		vaultAuthReady.Add(1)
+		go deps.vaultTokenRenewer.StartTokenRenewal(ctx, vaultAuthReady, appFatalErrors)
 
-	vaultLoginWait := make(chan struct{})
-	go func() {
-		log.Info().Msg("Waiting for vault login to succeed...")
-		vaultAuthReady.Wait()
-		close(vaultLoginWait)
-	}()
+		vaultLoginWait := make(chan struct{})
+		go func() {
+			log.Info().Msg("Waiting for vault login to succeed...")
+			vaultAuthReady.Wait()
+			close(vaultLoginWait)
+		}()
 
-	select {
-	case <-vaultLoginWait:
-		log.Info().Msg("Login to vault succeeded")
-	case <-time.After(60 * time.Second):
-		log.Fatal().Err(errors.New("vault login timeout exceeded")).Msg("can not login to vault")
+		select {
+		case <-vaultLoginWait:
+			log.Info().Msg("Login to vault succeeded")
+		case <-time.After(60 * time.Second):
+			log.Fatal().Err(errors.New("vault login timeout exceeded")).Msg("can not login to vault")
+		}
 	}
 
 	acmeClient, err := acme.NewGoLegoDealer(deps.storage, conf, deps.dnsProvider)
