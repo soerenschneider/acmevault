@@ -21,6 +21,7 @@ import (
 	"github.com/soerenschneider/acmevault/internal/metrics"
 	"github.com/soerenschneider/acmevault/internal/server"
 	"github.com/soerenschneider/acmevault/internal/server/acme"
+	"github.com/soerenschneider/acmevault/pkg/certstorage/vault"
 	"golang.org/x/term"
 )
 
@@ -68,6 +69,29 @@ func parseCli() (configFile string) {
 	return
 }
 
+// startTokenRenewal logs in to vault, keeps renewing the token in the background and blocks until the first
+// login succeeded.
+func startTokenRenewal(ctx context.Context, renewer *vault.TokenRenewer) {
+	appFatalErrors := make(chan error, 1)
+	vaultAuthReady := &sync.WaitGroup{}
+	vaultAuthReady.Add(1)
+	go renewer.StartTokenRenewal(ctx, vaultAuthReady, appFatalErrors)
+
+	vaultLoginWait := make(chan struct{})
+	go func() {
+		log.Info().Msg("Waiting for vault login to succeed...")
+		vaultAuthReady.Wait()
+		close(vaultLoginWait)
+	}()
+
+	select {
+	case <-vaultLoginWait:
+		log.Info().Msg("Login to vault succeeded")
+	case <-time.After(60 * time.Second):
+		log.Fatal().Err(errors.New("vault login timeout exceeded")).Msg("can not login to vault")
+	}
+}
+
 func getUserHomeDirectory() string {
 	usr, _ := user.Current()
 	dir := usr.HomeDir
@@ -95,24 +119,7 @@ func run(conf config.AcmeVaultConfig, deps *deps) {
 
 	// auth methods without automatic renewal already logged in while building the deps
 	if deps.vaultTokenRenewer != nil {
-		appFatalErrors := make(chan error, 1)
-		vaultAuthReady := &sync.WaitGroup{}
-		vaultAuthReady.Add(1)
-		go deps.vaultTokenRenewer.StartTokenRenewal(ctx, vaultAuthReady, appFatalErrors)
-
-		vaultLoginWait := make(chan struct{})
-		go func() {
-			log.Info().Msg("Waiting for vault login to succeed...")
-			vaultAuthReady.Wait()
-			close(vaultLoginWait)
-		}()
-
-		select {
-		case <-vaultLoginWait:
-			log.Info().Msg("Login to vault succeeded")
-		case <-time.After(60 * time.Second):
-			log.Fatal().Err(errors.New("vault login timeout exceeded")).Msg("can not login to vault")
-		}
+		startTokenRenewal(ctx, deps.vaultTokenRenewer)
 	}
 
 	acmeClient, err := acme.NewGoLegoDealer(deps.storage, conf, deps.dnsProvider)
