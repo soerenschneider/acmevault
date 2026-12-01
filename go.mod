@@ -5,7 +5,7 @@ go 1.27.3
 require (
 	github.com/aws/aws-sdk-go-v2 v1.47.5
 	github.com/aws/aws-sdk-go-v2/config v1.33.12
-	github.com/aws/aws-sdk-go-v2/service/route53 v1.70.6
+	github.com/aws/aws-sdk-go-v2/service/route53 v1.73.3
 	github.com/caarlos0/env/v10 v10.0.0
 	github.com/go-acme/lego/v4 v4.35.2
 	github.com/go-playground/validator/v10 v10.30.5
