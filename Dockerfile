@@ -17,6 +17,6 @@ ARG TARGETARCH
 # to the released one for its platform.
 RUN GOOS="${TARGETOS}" GOARCH="${TARGETARCH}" make compile VERSION="${VERSION}" COMMIT_HASH="${COMMIT_HASH}" OUTPUT=/out/acmevault
 
-FROM gcr.io/distroless/static-debian12:nonroot
+FROM gcr.io/distroless/static-debian13:nonroot
 COPY --from=builder /out/acmevault /acmevault
 ENTRYPOINT ["/acmevault"]
