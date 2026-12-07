@@ -27,6 +27,10 @@ type VaultConfig struct {
 
 	Kv2MountPath string `yaml:"kv2MountPath" env:"KV2_MOUNT" validate:"required,endsnotwith=/,startsnotwith=/"`
 
+	// SkipWritePermissionCheck disables checking the token's capabilities via sys/capabilities-self before requesting
+	// a certificate from the ACME provider.
+	SkipWritePermissionCheck bool `yaml:"skipWritePermissionCheck" env:"SKIP_WRITE_PERMISSION_CHECK"`
+
 	AwsMountPath string `yaml:"awsMountPath" env:"AWS_MOUNT" validate:"required,endsnotwith=/,startsnotwith=/"`
 	AwsRole      string `yaml:"awsRole" env:"AWS_ROLE" validate:"required"`
 }

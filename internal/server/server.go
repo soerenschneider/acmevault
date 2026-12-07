@@ -38,6 +38,10 @@ type CertStorage interface {
 	// ReadFullCertificateData reads all data for a given certificate and is intended to be used by the client component.
 	ReadFullCertificateData(ctx context.Context, domain string) (*certstorage.AcmeCertificate, error)
 
+	// CanWriteCertificate checks whether the certificate for the given domain can be written to the storage subsystem
+	// without actually writing it. It returns nil if writing is permitted.
+	CanWriteCertificate(ctx context.Context, domain string) error
+
 	// Logout cleans up and logs out of the storage subsystem.
 	Logout() error
 }
@@ -117,6 +121,9 @@ func (c *AcmeVault) obtainAndHandleCert(ctx context.Context, domain config.Domai
 	}
 
 	if renewCert {
+		if err := c.checkWritePermission(ctx, domain.Domain); err != nil {
+			return err
+		}
 		renewed, err := c.acmeClient.RenewCert(read)
 		metrics.CertificatesRenewals.Inc()
 		if err != nil {
@@ -128,7 +135,21 @@ func (c *AcmeVault) obtainAndHandleCert(ctx context.Context, domain config.Domai
 	return nil
 }
 
+// checkWritePermission verifies that a certificate can be stored before requesting it, so we do not obtain
+// certificates that are thrown away afterwards and needlessly run into the ACME provider's rate limits.
+func (c *AcmeVault) checkWritePermission(ctx context.Context, domain string) error {
+	if err := c.certStorage.CanWriteCertificate(ctx, domain); err != nil {
+		metrics.CertWritePermissionErrors.WithLabelValues(domain).Inc()
+		return fmt.Errorf("not requesting cert for domain %s, as it can not be written to storage: %w", domain, err)
+	}
+	return nil
+}
+
 func (c *AcmeVault) obtainCert(ctx context.Context, domain config.DomainsConfig) error {
+	if err := c.checkWritePermission(ctx, domain.Domain); err != nil {
+		return err
+	}
+
 	log.Info().Str("domain", domain.Domain).Msg("Trying to obtain cert from configured ACME provider")
 	obtained, err := c.acmeClient.ObtainCert(domain)
 	metrics.CertificatesRetrieved.Inc()

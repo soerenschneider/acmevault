@@ -29,6 +29,7 @@ func TestObtainAndHandleCert(t *testing.T) {
 		name       string
 		stored     *certstorage.AcmeCertificate
 		readErr    error
+		writeErr   error
 		wantObtain bool
 		wantRenew  bool
 		wantErr    bool
@@ -64,6 +65,24 @@ func TestObtainAndHandleCert(t *testing.T) {
 			wantRenew: true,
 		},
 		{
+			name:     "no cert stored but cert can not be written, do not obtain new cert",
+			readErr:  certstorage.ErrNotFound,
+			writeErr: certstorage.ErrPermissionDenied,
+			wantErr:  true,
+		},
+		{
+			name:     "stored cert expires soon but cert can not be written, do not renew cert",
+			stored:   &certstorage.AcmeCertificate{Domain: "example.com", Certificate: selfSignedCert(t, 10*24*time.Hour)},
+			writeErr: certstorage.ErrPermissionDenied,
+			wantErr:  true,
+		},
+		{
+			name:     "write permission can not be determined, do not obtain new cert",
+			readErr:  certstorage.ErrNotFound,
+			writeErr: errors.New("connection refused"),
+			wantErr:  true,
+		},
+		{
 			name:   "stored cert still valid, do nothing",
 			stored: &certstorage.AcmeCertificate{Domain: "example.com", Certificate: selfSignedCert(t, 89*24*time.Hour)},
 		},
@@ -81,6 +100,7 @@ func TestObtainAndHandleCert(t *testing.T) {
 			certStorage.On("ReadPublicCertificateData", domain.Domain).Return(tt.stored, tt.readErr)
 			dealer.On("ObtainCert").Return(obtained, nil)
 			dealer.On("RenewCert").Return(renewed, nil)
+			certStorage.On("CanWriteCertificate", domain.Domain).Return(tt.writeErr)
 			certStorage.On("WriteCertificate", mock.Anything).Return(nil)
 
 			err := server.obtainAndHandleCert(context.Background(), domain)
@@ -88,24 +108,30 @@ func TestObtainAndHandleCert(t *testing.T) {
 				t.Fatalf("obtainAndHandleCert() error = %v, wantErr %v", err, tt.wantErr)
 			}
 
-			if tt.wantObtain {
-				dealer.AssertCalled(t, "ObtainCert")
-				certStorage.AssertCalled(t, "WriteCertificate", obtained)
-			} else {
-				dealer.AssertNotCalled(t, "ObtainCert")
-			}
+			assertCertRequested(t, dealer, certStorage, "ObtainCert", tt.wantObtain, obtained)
+			assertCertRequested(t, dealer, certStorage, "RenewCert", tt.wantRenew, renewed)
 
-			if tt.wantRenew {
-				dealer.AssertCalled(t, "RenewCert")
-				certStorage.AssertCalled(t, "WriteCertificate", renewed)
-			} else {
-				dealer.AssertNotCalled(t, "RenewCert")
-			}
-
-			if !tt.wantObtain && !tt.wantRenew {
+			requested := tt.wantObtain || tt.wantRenew
+			switch {
+			case requested:
+				certStorage.AssertCalled(t, "CanWriteCertificate", domain.Domain)
+			case tt.writeErr == nil:
+				certStorage.AssertNotCalled(t, "CanWriteCertificate", mock.Anything)
+				certStorage.AssertNotCalled(t, "WriteCertificate", mock.Anything)
+			default:
 				certStorage.AssertNotCalled(t, "WriteCertificate", mock.Anything)
 			}
 		})
+	}
+}
+
+func assertCertRequested(t *testing.T, dealer *MockAcmeDealer, storage *MockStorage, method string, want bool, cert *certstorage.AcmeCertificate) {
+	t.Helper()
+	if want {
+		dealer.AssertCalled(t, method)
+		storage.AssertCalled(t, "WriteCertificate", cert)
+	} else {
+		dealer.AssertNotCalled(t, method)
 	}
 }
 
@@ -190,6 +216,11 @@ func (m *MockStorage) ReadFullCertificateData(_ context.Context, domain string) 
 		return nil, args.Error(1)
 	}
 	return args.Get(0).(*certstorage.AcmeCertificate), args.Error(1)
+}
+
+func (m *MockStorage) CanWriteCertificate(_ context.Context, domain string) error {
+	args := m.Called(domain)
+	return args.Error(0)
 }
 
 func (m *MockStorage) Logout() error {

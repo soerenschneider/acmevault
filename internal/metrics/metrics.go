@@ -101,6 +101,13 @@ var (
 		Help:      "Total number of errors while writing the certificate",
 	}, []string{"subsystem"})
 
+	CertWritePermissionErrors = promauto.NewCounterVec(prometheus.CounterOpts{
+		Namespace: namespace,
+		Subsystem: "server",
+		Name:      "certificates_write_permission_errors_total",
+		Help:      "Total number of times a certificate was not requested because it could not be written to storage",
+	}, []string{"domain"})
+
 	CertServerExpiryTimestamp = promauto.NewGaugeVec(prometheus.GaugeOpts{
 		Namespace: namespace,
 		Subsystem: "server",

@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"path"
+	"slices"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -39,28 +41,77 @@ func NewVaultBackend(vaultClient *api.Client, vaultConfig config.VaultConfig) (*
 	return vault, nil
 }
 
+// WriteCertificate writes the private key and the certificate data to separate paths, so the server only needs
+// permission to write, but never to read, private keys. The private key is written first: if writing the certificate
+// data fails afterwards, the previously stored certificate is still read on the next run and the certificate is
+// obtained again. Writing the certificate data first would leave a new certificate next to the old private key that
+// is not renewed until it is about to expire.
 func (vault *VaultBackend) WriteCertificate(ctx context.Context, resource *certstorage.AcmeCertificate) error {
 	// save private key
 	privateKey := resource.PrivateKey
 	resource.PrivateKey = nil
 
-	data := certstorage.CertToMap(resource)
-	certPath := vault.getCertDataPath(resource.Domain)
-	err := vault.writeKv2Secret(ctx, certPath, data)
-	if err != nil {
-		return fmt.Errorf("could not write certificate data for %s: %w", resource.Domain, err)
-	}
-
-	data = map[string]interface{}{
+	data := map[string]interface{}{
 		"private_key": privateKey,
 	}
 	secretPath := vault.getSecretDataPath(resource.Domain)
-	err = vault.writeKv2Secret(ctx, secretPath, data)
-	if err != nil {
+	if err := vault.writeKv2Secret(ctx, secretPath, data); err != nil {
 		return fmt.Errorf("could not write secret data for domain %s: %w", resource.Domain, err)
 	}
 
+	data = certstorage.CertToMap(resource)
+	certPath := vault.getCertDataPath(resource.Domain)
+	if err := vault.writeKv2Secret(ctx, certPath, data); err != nil {
+		return fmt.Errorf("could not write certificate data for %s: %w", resource.Domain, err)
+	}
+
 	return nil
+}
+
+// CanWriteCertificate checks whether the current token is allowed to write both the certificate data and the private
+// key for the given domain. It does not write anything and only evaluates the token's policies, so it can be used
+// before requesting a certificate from the ACME provider to avoid obtaining certificates that can not be stored.
+// The check requires the token to be allowed to use sys/capabilities-self, it can be disabled via
+// SkipWritePermissionCheck.
+func (vault *VaultBackend) CanWriteCertificate(ctx context.Context, domain string) error {
+	if vault.conf.SkipWritePermissionCheck {
+		return nil
+	}
+
+	for _, secretPath := range []string{vault.getCertDataPath(domain), vault.getSecretDataPath(domain)} {
+		if err := vault.checkKv2WriteCapability(ctx, secretPath); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (vault *VaultBackend) checkKv2WriteCapability(ctx context.Context, secretPath string) error {
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+
+	// writes to a kv2 secret engine are performed against the "data" sub-path
+	fullPath := path.Join(vault.conf.Kv2MountPath, "data", secretPath)
+	capabilities, err := vault.client.Sys().CapabilitiesSelfWithContext(ctx, fullPath)
+	if err != nil {
+		return fmt.Errorf("could not look up capabilities for path %s: %w", fullPath, translateError(err))
+	}
+
+	if !hasWriteCapability(capabilities) {
+		return fmt.Errorf("%w: missing create or update capability for path %s (got %v)", certstorage.ErrPermissionDenied, fullPath, capabilities)
+	}
+	return nil
+}
+
+// hasWriteCapability returns whether the given capabilities allow writing a kv2 secret. Vault requires "create" for
+// new secrets and "update" for existing ones, either of them is accepted here as both cases are possible.
+func hasWriteCapability(capabilities []string) bool {
+	if slices.Contains(capabilities, "deny") {
+		return false
+	}
+	return slices.Contains(capabilities, "root") ||
+		slices.Contains(capabilities, "create") ||
+		slices.Contains(capabilities, "update")
 }
 
 func (vault *VaultBackend) ReadPublicCertificateData(ctx context.Context, domain string) (*certstorage.AcmeCertificate, error) {

@@ -66,5 +66,6 @@ vault:
 | kv2MountPath     | ACMEVAULT_VAULT_KV2_MOUNT                | Mount path of the K/V version 2 secrets engine                                                                                 | secret                                    | Y                          |
 | awsMountPath     | ACMEVAULT_VAULT_AWS_MOUNT                | Mount path of the AWS secrets engine                                                                                           | aws                                       | Y                          |
 | awsRole          | ACMEVAULT_VAULT_AWS_ROLE                 | Role of the AWS secrets engine to request Route53 credentials from                                                             | acmevault                                 | Y                          |
+| skipWritePermissionCheck | ACMEVAULT_VAULT_SKIP_WRITE_PERMISSION_CHECK | Skip checking via `sys/capabilities-self` whether certificates can be written before requesting them, see [Write permission check](vault.md#write-permission-check) | false                     | N                          |
 
 See [Vault setup](vault.md) for the required Vault configuration and the layout of the stored data.

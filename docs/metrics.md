@@ -15,6 +15,7 @@ All metrics are prefixed with the namespace `acmevault_`.
 | server_certificates_renewal_errors_total          | Total errors while renewing certificates                          | Counter       |              |
 | server_certificates_written_total                 | Total number of certificates written to Vault                     | Counter (Vec) | subsystem    |
 | server_certificates_write_errors_total            | Total errors while writing certificates to Vault                  | Counter (Vec) | subsystem    |
+| server_certificates_write_permission_errors_total | Total certificates not requested as they could not be written to Vault | Counter (Vec) | domain  |
 | server_certificate_expiry_time                    | Timestamp of certificate expiry                                   | Gauge (Vec)   | domain       |
 | server_certificate_errors_total                   | Total number of errors while handling certificates                | Counter (Vec) | domain, desc |
 | server_vault_aws_credentials_requested_total      | Total number of dynamic AWS credentials requested                 | Counter       |              |

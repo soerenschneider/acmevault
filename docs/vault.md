@@ -38,9 +38,19 @@ EOF
 
 ### Acmevault
 ```hcl
-# ACME account and certificates
-path "secret/data/acmevault/preprod/*" {
+# ACME account
+path "secret/data/acmevault/preprod/server/*" {
   capabilities = ["create", "update", "read"]
+}
+
+# Certificate data, read to check whether a certificate needs to be renewed
+path "secret/data/acmevault/preprod/client/+/certificate" {
+  capabilities = ["create", "update", "read"]
+}
+
+# Private keys are only written, acmevault never reads them back
+path "secret/data/acmevault/preprod/client/+/privatekey" {
+  capabilities = ["create", "update"]
 }
 
 # Dynamic Route53 credentials
@@ -48,6 +58,29 @@ path "aws/creds/acmevault" {
   capabilities = ["read"]
 }
 ```
+
+### Write permission check
+Before requesting a certificate from the ACME provider, acmevault checks whether its token is allowed to write the
+certificate and private key of that domain. If not, no certificate is requested, as it could not be stored and would
+be requested again on every run, quickly exhausting the ACME provider's
+[rate limits](https://letsencrypt.org/docs/rate-limits/). Skipped requests are counted in the metric
+`server_certificates_write_permission_errors_total`.
+
+The check queries the token's capabilities via
+[`sys/capabilities-self`](https://developer.hashicorp.com/vault/api-docs/system/capabilities-self), which is granted by
+Vault's built-in `default` policy. If the token is issued without the `default` policy (e.g. `token_no_default_policy`
+on the AppRole or Kubernetes role, or `vault token create -no-default-policy`), the lookup fails with a permission
+error and **no certificates are requested or renewed at all**. In that case either add the following to the acmevault
+policy
+
+```hcl
+# Allow acmevault to check its own capabilities before requesting certificates
+path "sys/capabilities-self" {
+  capabilities = ["update"]
+}
+```
+
+or disable the check by setting `skipWritePermissionCheck: true`, see [configuration](configuration.md).
 
 ### Clients
 Each client should only be able to read the certificate and private key of its own domain:
@@ -67,7 +100,12 @@ All data is written to the K/V version 2 secrets engine below `acmevault/<pathPr
 | `acmevault/<pathPrefix>/client/<domain>/certificate` | Certificate data                             |
 | `acmevault/<pathPrefix>/client/<domain>/privatekey`  | Private key of the certificate               |
 
-The `<domain>` segment can be customized with `domainPathFormat`, see [configuration](configuration.md).
+The `<domain>` segment can be customized with `domainPathFormat`, see [configuration](configuration.md). The policy
+above uses `+`, which matches a single path segment, so if `domainPathFormat` contains a `/`, adjust it accordingly.
+
+Certificate data and private keys are stored separately so that acmevault only needs permission to write private keys,
+but never to read them. The private key is written first: if writing the certificate data fails afterwards, the
+previously stored certificate is still in place and the certificate is obtained again on the next run.
 
 The certificate secret contains the keys `cert` (certificate), `issuer` (issuer certificate), `domain`, `url`, `stable_url` and `version`.
 The private key secret contains the key `private_key`. Certificates and private keys are PEM encoded and additionally base64 encoded.
