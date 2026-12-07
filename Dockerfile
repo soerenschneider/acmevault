@@ -3,7 +3,7 @@
 # Keep in sync with the go version in go.mod, otherwise the build downloads that
 # toolchain. The build stage runs on the build host and cross-compiles, so no
 # emulation is needed.
-FROM --platform=$BUILDPLATFORM golang:1.27.3 AS builder
+FROM --platform=$BUILDPLATFORM golang:1.27.4 AS builder
 WORKDIR /build
 COPY go.mod go.sum ./
 RUN go mod download
