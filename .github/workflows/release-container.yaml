@@ -1,110 +1,146 @@
 ---
+name: release
+
 on:
   push:
     branches:
       - main
+  # Rebuilds the binaries and container image of an existing release, e.g.
+  # after a failed run. Only runs from main produce trusted signatures.
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Tag of the existing release to rebuild
+        required: true
+        type: string
 
 permissions:
-  contents: write
-  pull-requests: write
-  packages: write
-  id-token: write
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
 
 env:
   REGISTRY: ghcr.io
   IMAGE_NAME: ${{ github.repository }}
 
-name: release
-
+# The signatures certify this workflow file on main, so do not rename it or move
+# the signing elsewhere without updating the verification instructions in the
+# README.
 jobs:
   release-please:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
     outputs:
-      release_created: ${{ steps.release.outputs.release_created }}
-      tag_name: ${{ steps.release.outputs.tag_name }}
+      # empty if nothing is to be released
+      tag: ${{ steps.tag.outputs.tag }}
     steps:
-      - uses: googleapis/release-please-action@v4.1.3
-        name: release
+      - uses: googleapis/release-please-action@v5.0.0
         id: release
+        if: ${{ github.event_name == 'push' }}
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
           release-type: simple
           package-name: ${{ github.repository }}
 
-      - name: Checkout
-        uses: actions/checkout@v4.1.0
-        if: ${{ steps.release.outputs.release_created }}
+      - name: Determine tag
+        id: tag
+        run: |
+          if [ "$EVENT" = "workflow_dispatch" ]; then
+            gh release view "$INPUT_TAG" -R "$REPO" > /dev/null
+            echo "tag=$INPUT_TAG" >> "$GITHUB_OUTPUT"
+          elif [ "$RELEASE_CREATED" = "true" ]; then
+            echo "tag=$RELEASE_TAG" >> "$GITHUB_OUTPUT"
+          fi
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          EVENT: ${{ github.event_name }}
+          INPUT_TAG: ${{ inputs.tag }}
+          RELEASE_CREATED: ${{ steps.release.outputs.release_created }}
+          RELEASE_TAG: ${{ steps.release.outputs.tag_name }}
 
-      - name: Log in to the container registry
-        uses: docker/login-action@v3.3.0
+  # Releases created with GITHUB_TOKEN do not trigger other workflows, so the
+  # binaries are built and published here.
+  binaries:
+    needs: release-please
+    if: ${{ needs.release-please.outputs.tag != '' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write  # upload release assets
+      id-token: write  # cosign keyless signing via GitHub OIDC
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ needs.release-please.outputs.tag }}
+          persist-credentials: false
+
+      - uses: actions/setup-go@v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false  # a restored cache must not be able to influence release binaries
+
+      - name: Build release binaries and checksums
+        run: make release VERSION="$TAG"
+        env:
+          TAG: ${{ needs.release-please.outputs.tag }}
+
+      - uses: sigstore/cosign-installer@v4.1.4
+
+      - name: Sign checksums with cosign
+        run: cosign sign-blob --yes --bundle builds/checksum.sha256.sigstore.json builds/checksum.sha256
+
+      - name: Upload to the release
+        run: gh release upload "$TAG" builds/* --clobber
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.release-please.outputs.tag }}
+
+  # Independent of the binaries, so a failing image push does not block them.
+  image:
+    needs: release-please
+    if: ${{ needs.release-please.outputs.tag != '' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write  # push to ghcr.io
+      id-token: write  # cosign keyless signing via GitHub OIDC
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ needs.release-please.outputs.tag }}
+          persist-credentials: false
+
+      - uses: docker/login-action@v4.8.0
         with:
           registry: ${{ env.REGISTRY }}
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-        if: ${{ steps.release.outputs.release_created }}
 
-      - name: Extract metadata for container
-        id: meta
-        uses: docker/metadata-action@v5.5.1
+      - id: meta
+        uses: docker/metadata-action@v6.2.0
         with:
           images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
           tags: |
-            type=semver,pattern={{version}},value=v${{steps.release.outputs.major }}.${{steps.release.outputs.minor }}.${{steps.release.outputs.patch }}
-        if: ${{ steps.release.outputs.release_created }}
+            type=semver,pattern={{version}},value=${{ needs.release-please.outputs.tag }}
+            type=semver,pattern={{major}}.{{minor}},value=${{ needs.release-please.outputs.tag }}
+            type=semver,pattern={{major}},value=${{ needs.release-please.outputs.tag }}
 
-      - name: Build and push container image
-        id: build
-        uses: docker/build-push-action@v6.7.0
+      - id: build
+        uses: docker/build-push-action@v7.4.0
         with:
           context: .
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
-        if: ${{ steps.release.outputs.release_created }}
 
-      - name: Install cosign
-        uses: sigstore/cosign-installer@v4.1.2
-        if: ${{ steps.release.outputs.release_created }}
+      - uses: sigstore/cosign-installer@v4.1.4
 
-      - name: Sign container image
+      - name: Sign image with cosign
+        # Signs the digest, which covers every tag of this build.
+        run: cosign sign --yes "${REGISTRY}/${IMAGE_NAME,,}@${DIGEST}"
         env:
-          TAGS: ${{ steps.meta.outputs.tags }}
           DIGEST: ${{ steps.build.outputs.digest }}
-        run: |
-          images=""
-          for tag in ${TAGS}; do
-            images+="${tag}@${DIGEST} "
-          done
-          cosign sign --yes ${images}
-        if: ${{ steps.release.outputs.release_created }}
-
-  release-binaries:
-    needs: release-please
-    if: ${{ needs.release-please.outputs.release_created }}
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4.1.0
-        with:
-          ref: ${{ needs.release-please.outputs.tag_name }}
-
-      - uses: actions/setup-go@v5.6.0
-        with:
-          go-version-file: go.mod
-
-      - name: Build binaries
-        env:
-          VERSION: ${{ needs.release-please.outputs.tag_name }}
-        run: make release VERSION="${VERSION}"
-
-      - name: Install cosign
-        uses: sigstore/cosign-installer@v4.1.2
-
-      - name: Sign checksum file
-        run: cosign sign-blob --yes --bundle builds/checksum.sha256.sigstore.json builds/checksum.sha256
-
-      - name: Upload release assets
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAG: ${{ needs.release-please.outputs.tag_name }}
-        run: gh release upload "${TAG}" builds/*
