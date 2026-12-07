@@ -1,5 +1,19 @@
 # Changelog
 
+## [1.15.2](https://github.com/soerenschneider/acmevault/compare/v1.15.1...v1.15.2) (2026-12-07)
+
+
+### Bug Fixes
+
+* cancel running checks on shutdown and log out of vault afterwards ([568d116](https://github.com/soerenschneider/acmevault/commit/568d116f23ffaefec5203e81ecc9d50fc9e39bda))
+* check vault write permissions before requesting certs ([7476221](https://github.com/soerenschneider/acmevault/commit/74762212da89f20b23b2b9fe91a5c8e8477d5cf4))
+* **deps:** bump distroless debian to 13 ([e74d9c8](https://github.com/soerenschneider/acmevault/commit/e74d9c8456ae706a1b63d446a6ec764c85cef0ff))
+* **deps:** bump go to 1.27.4 ([4acc4ab](https://github.com/soerenschneider/acmevault/commit/4acc4abf124b72b0639fe04d9fc96c05a1372503))
+* only obtain new certs if none or invalid ones are stored ([756ef52](https://github.com/soerenschneider/acmevault/commit/756ef525539142b5bbc727829e9ff6590ac247b6))
+* prevent crash on startup when using token or implicit vault auth ([3e8a8fd](https://github.com/soerenschneider/acmevault/commit/3e8a8fd3dc4ab0a8a59de3ba709ac0484e82a552))
+* retry vault login until it succeeds and stop renewal on shutdown ([d410625](https://github.com/soerenschneider/acmevault/commit/d410625f2ffd3ac30b66feb77fb28932d7bf5e42))
+* wrap errors with %w and enable errorlint ([7790164](https://github.com/soerenschneider/acmevault/commit/7790164e6b7331ac88390ce7bdc920f6538172c0))
+
 ## [1.15.1](https://github.com/soerenschneider/acmevault/compare/v1.15.0...v1.15.1) (2026-10-28)
 
 
