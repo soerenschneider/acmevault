@@ -114,6 +114,14 @@ jobs:
           ref: ${{ needs.release-please.outputs.tag }}
           persist-credentials: false
 
+      # The release's commit; github.sha is main's head on manual rebuilds.
+      - name: Determine commit
+        id: commit
+        run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+      # Multi-platform builds, SBOM and provenance need a BuildKit builder.
+      - uses: docker/setup-buildx-action@v4.4.1
+
       - uses: docker/login-action@v4.8.0
         with:
           registry: ${{ env.REGISTRY }}
@@ -133,14 +141,20 @@ jobs:
         uses: docker/build-push-action@v7.4.0
         with:
           context: .
+          platforms: linux/amd64,linux/arm64
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
+          build-args: |
+            VERSION=${{ needs.release-please.outputs.tag }}
+            COMMIT_HASH=${{ steps.commit.outputs.sha }}
+          provenance: mode=max
+          sbom: true
 
       - uses: sigstore/cosign-installer@v4.1.4
 
       - name: Sign image with cosign
-        # Signs the digest, which covers every tag of this build.
+        # Signs the digest, which covers every tag and platform of this build.
         run: cosign sign --yes "${REGISTRY}/${IMAGE_NAME,,}@${DIGEST}"
         env:
           DIGEST: ${{ steps.build.outputs.digest }}

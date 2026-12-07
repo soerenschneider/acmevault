@@ -30,6 +30,11 @@ signed-release: release
 	pass keys/signify/github | signify -S -s $(SIGNATURE_KEYFILE) -m $(CHECKSUM_FILE)
 	gh-upload-assets -o soerenschneider -r acmevault -f ~/.gh-token builds
 
+# compile builds with the release flags for the Dockerfile. OUTPUT, VERSION and COMMIT_HASH must be passed,
+# GOOS and GOARCH set in the environment.
+compile:
+	$(GO_BUILD) -o $(OUTPUT) ./cmd
+
 cross-build: version-info
 	GOOS=linux GOARCH=amd64       $(GO_BUILD) -o $(BUILD_DIR)/$(BINARY_NAME)-linux-amd64    ./cmd
 	GOOS=linux GOARCH=arm GOARM=6 $(GO_BUILD) -o $(BUILD_DIR)/$(BINARY_NAME)-linux-armv6    ./cmd
