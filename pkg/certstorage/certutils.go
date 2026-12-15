@@ -10,7 +10,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/go-acme/lego/v4/certcrypto"
+	"github.com/go-acme/lego/v5/certcrypto"
 )
 
 const (
@@ -98,14 +98,22 @@ func ConvertToPem(privateKey crypto.PrivateKey) (string, error) {
 	return s.String(), err
 }
 
-func FromPem(keyData []byte) (crypto.PrivateKey, error) {
+func FromPem(keyData []byte) (crypto.Signer, error) {
 	keyBlock, _ := pem.Decode(keyData)
 
 	switch keyBlock.Type {
 	case "RSA PRIVATE KEY":
-		return x509.ParsePKCS1PrivateKey(keyBlock.Bytes)
+		key, err := x509.ParsePKCS1PrivateKey(keyBlock.Bytes)
+		if err != nil {
+			return nil, err
+		}
+		return key, nil
 	case "EC PRIVATE KEY":
-		return x509.ParseECPrivateKey(keyBlock.Bytes)
+		key, err := x509.ParseECPrivateKey(keyBlock.Bytes)
+		if err != nil {
+			return nil, err
+		}
+		return key, nil
 	}
 
 	return nil, errors.New("unknown private key type")

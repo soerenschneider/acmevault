@@ -1,11 +1,12 @@
 package acme
 
 import (
+	"context"
 	"crypto"
 	"fmt"
 
-	"github.com/go-acme/lego/v4/certcrypto"
-	"github.com/go-acme/lego/v4/registration"
+	"github.com/go-acme/lego/v5/acme"
+	"github.com/go-acme/lego/v5/certcrypto"
 	"github.com/soerenschneider/acmevault/internal/config"
 	"github.com/soerenschneider/acmevault/pkg/certstorage"
 )
@@ -21,12 +22,12 @@ var supportedCertKeyTypes = map[string]certcrypto.KeyType{
 }
 
 type AcmeDealer interface {
-	RegisterAccount() (*registration.Resource, error)
-	ObtainCert(domain config.DomainsConfig) (*certstorage.AcmeCertificate, error)
-	RenewCert(domain config.DomainsConfig, cert *certstorage.AcmeCertificate) (*certstorage.AcmeCertificate, error)
+	RegisterAccount(ctx context.Context) (*acme.ExtendedAccount, error)
+	ObtainCert(ctx context.Context, domain config.DomainsConfig) (*certstorage.AcmeCertificate, error)
+	RenewCert(ctx context.Context, domain config.DomainsConfig, cert *certstorage.AcmeCertificate) (*certstorage.AcmeCertificate, error)
 }
 
-func GeneratePrivateKey() (crypto.PrivateKey, error) {
+func GeneratePrivateKey() (crypto.Signer, error) {
 	return certcrypto.GeneratePrivateKey(accountPrivateKeyType)
 }
 
@@ -36,12 +37,4 @@ func toLegoKeyType(keyType string) (certcrypto.KeyType, error) {
 		return "", fmt.Errorf("unsupported key type %q", keyType)
 	}
 	return legoKeyType, nil
-}
-
-func generateCertPrivateKey(keyType string) (crypto.PrivateKey, error) {
-	legoKeyType, err := toLegoKeyType(keyType)
-	if err != nil {
-		return nil, err
-	}
-	return certcrypto.GeneratePrivateKey(legoKeyType)
 }

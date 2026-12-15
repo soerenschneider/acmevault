@@ -14,7 +14,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/go-acme/lego/v4/registration"
+	"github.com/go-acme/lego/v5/acme"
 	"github.com/soerenschneider/acmevault/internal/config"
 	"github.com/soerenschneider/acmevault/pkg/certstorage"
 	"github.com/stretchr/testify/mock"
@@ -161,15 +161,15 @@ type MockAcmeDealer struct {
 	mock.Mock
 }
 
-func (m *MockAcmeDealer) RegisterAccount() (*registration.Resource, error) {
+func (m *MockAcmeDealer) RegisterAccount(ctx context.Context) (*acme.ExtendedAccount, error) {
 	args := m.Called()
 	if nil == args.Get(0) {
 		return nil, args.Error(1)
 	}
-	return args.Get(0).(*registration.Resource), args.Error(1)
+	return args.Get(0).(*acme.ExtendedAccount), args.Error(1)
 }
 
-func (m *MockAcmeDealer) ObtainCert(domains config.DomainsConfig) (*certstorage.AcmeCertificate, error) {
+func (m *MockAcmeDealer) ObtainCert(ctx context.Context, domains config.DomainsConfig) (*certstorage.AcmeCertificate, error) {
 	args := m.Called()
 	if nil == args.Get(0) {
 		return nil, args.Error(1)
@@ -177,7 +177,7 @@ func (m *MockAcmeDealer) ObtainCert(domains config.DomainsConfig) (*certstorage.
 	return args.Get(0).(*certstorage.AcmeCertificate), args.Error(1)
 }
 
-func (m *MockAcmeDealer) RenewCert(domain config.DomainsConfig, cert *certstorage.AcmeCertificate) (*certstorage.AcmeCertificate, error) {
+func (m *MockAcmeDealer) RenewCert(ctx context.Context, domain config.DomainsConfig, cert *certstorage.AcmeCertificate) (*certstorage.AcmeCertificate, error) {
 	args := m.Called()
 	if nil == args.Get(0) {
 		return nil, args.Error(1)

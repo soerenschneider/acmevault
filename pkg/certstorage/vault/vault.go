@@ -11,8 +11,7 @@ import (
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
-	"github.com/go-acme/lego/v4/acme"
-	"github.com/go-acme/lego/v4/registration"
+	"github.com/go-acme/lego/v5/acme"
 	"github.com/hashicorp/vault/api"
 	"github.com/soerenschneider/acmevault/internal/config"
 	"github.com/soerenschneider/acmevault/internal/metrics"
@@ -156,7 +155,7 @@ func (vault *VaultBackend) ReadFullCertificateData(ctx context.Context, domain s
 }
 
 func (vault *VaultBackend) WriteAccount(acmeRegistration certstorage.AcmeAccount) error {
-	jsonBytes, err := json.MarshalIndent(acmeRegistration.Registration.Body, "", "\t")
+	jsonBytes, err := json.MarshalIndent(acmeRegistration.Registration.Account, "", "\t")
 	if err != nil {
 		return err
 	}
@@ -164,7 +163,7 @@ func (vault *VaultBackend) WriteAccount(acmeRegistration certstorage.AcmeAccount
 	key, _ := certstorage.ConvertToPem(acmeRegistration.Key)
 
 	data := map[string]interface{}{
-		certstorage.VaultAccountKeyUri:     acmeRegistration.Registration.URI,
+		certstorage.VaultAccountKeyUri:     acmeRegistration.Registration.Location,
 		certstorage.VaultAccountKeyAccount: jsonBytes,
 		certstorage.VaultAccountKeyKey:     key,
 		certstorage.VaultAccountKeyEmail:   acmeRegistration.Email,
@@ -194,9 +193,9 @@ func (vault *VaultBackend) ReadAccount(hash string) (*certstorage.AcmeAccount, e
 		return nil, fmt.Errorf("couldn't unmarshal json: %w", err)
 	}
 
-	registration := &registration.Resource{
-		URI:  fmt.Sprintf("%s", data[certstorage.VaultAccountKeyUri]),
-		Body: account,
+	registration := &acme.ExtendedAccount{
+		Account:  account,
+		Location: fmt.Sprintf("%s", data[certstorage.VaultAccountKeyUri]),
 	}
 
 	decodedKey, err := certstorage.FromPem([]byte(fmt.Sprintf("%v", data[certstorage.VaultAccountKeyKey])))

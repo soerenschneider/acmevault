@@ -1,17 +1,18 @@
 package acme
 
 import (
-	"crypto"
+	"context"
 	"errors"
 	"fmt"
 	"regexp"
 
-	"github.com/go-acme/lego/v4/certcrypto"
-	"github.com/go-acme/lego/v4/certificate"
-	"github.com/go-acme/lego/v4/challenge"
-	"github.com/go-acme/lego/v4/challenge/dns01"
-	"github.com/go-acme/lego/v4/lego"
-	"github.com/go-acme/lego/v4/registration"
+	"github.com/go-acme/lego/v5/acme"
+	"github.com/go-acme/lego/v5/certcrypto"
+	"github.com/go-acme/lego/v5/certificate"
+	"github.com/go-acme/lego/v5/challenge"
+	"github.com/go-acme/lego/v5/challenge/dns01"
+	"github.com/go-acme/lego/v5/lego"
+	"github.com/go-acme/lego/v5/registration"
 	"github.com/rs/zerolog/log"
 	"github.com/soerenschneider/acmevault/internal/config"
 	"github.com/soerenschneider/acmevault/pkg/certstorage"
@@ -28,23 +29,21 @@ type GoLego struct {
 }
 
 func buildLegoClient(account *certstorage.AcmeAccount, acmeUrl string, defaultKeyType string) (*GoLego, error) {
-	legoKeyType, err := toLegoKeyType(defaultKeyType)
-	if err != nil {
+	// fail early on an unsupported key type instead of on the first certificate request
+	if _, err := toLegoKeyType(defaultKeyType); err != nil {
 		return nil, err
 	}
 
 	legoConfig := lego.NewConfig(account)
-	legoConfig.Certificate.KeyType = legoKeyType
 	if len(acmeUrl) > 0 {
 		legoConfig.CADirURL = acmeUrl
 	}
 
-	l := &GoLego{defaultKeyType: defaultKeyType}
-	l.client, err = lego.NewClient(legoConfig)
+	client, err := lego.NewClient(legoConfig)
 	if err != nil {
 		return nil, err
 	}
-	return l, nil
+	return &GoLego{client: client, defaultKeyType: defaultKeyType}, nil
 }
 
 func getAccount(accountStorage AccountStorage, email string) (*certstorage.AcmeAccount, bool, error) {
@@ -70,7 +69,7 @@ func getAccount(accountStorage AccountStorage, email string) (*certstorage.AcmeA
 	}, true, nil
 }
 
-func NewGoLegoDealer(accountStorage AccountStorage, conf config.AcmeVaultConfig, dnsProvider challenge.Provider) (*GoLego, error) {
+func NewGoLegoDealer(ctx context.Context, accountStorage AccountStorage, conf config.AcmeVaultConfig, dnsProvider challenge.Provider) (*GoLego, error) {
 	log.Info().Str("email", conf.AcmeEmail).Msg("Trying to read account details from vault")
 	account, registerNewAccount, err := getAccount(accountStorage, conf.AcmeEmail)
 	if err != nil {
@@ -83,7 +82,7 @@ func NewGoLegoDealer(accountStorage AccountStorage, conf config.AcmeVaultConfig,
 	}
 
 	if registerNewAccount {
-		reg, err := l.RegisterAccount()
+		reg, err := l.RegisterAccount(ctx)
 		if err != nil {
 			return nil, fmt.Errorf("can not register new account: %w", err)
 		}
@@ -93,34 +92,36 @@ func NewGoLegoDealer(accountStorage AccountStorage, conf config.AcmeVaultConfig,
 		}
 	}
 
-	var opts []dns01.ChallengeOption
 	if len(conf.AcmeCustomDnsServers) > 0 {
-		opts = append(opts, dns01.AddRecursiveNameservers(conf.AcmeCustomDnsServers))
+		// lego v5 configures the resolvers used for the propagation check on a process-wide dns client
+		opts := dns01.NewOptions()
+		opts.RecursiveNameservers = conf.AcmeCustomDnsServers
+		dns01.SetDefaultClient(dns01.NewClient(opts))
 	}
 
-	if err := l.client.Challenge.SetDNS01Provider(dnsProvider, opts...); err != nil {
+	if err := l.client.Challenge.SetDNS01Provider(dnsProvider); err != nil {
 		return nil, fmt.Errorf("could not set dns challenge: %w", err)
 	}
 
 	return l, nil
 }
 
-func (l *GoLego) RegisterAccount() (*registration.Resource, error) {
-	return l.client.Registration.Register(registration.RegisterOptions{TermsOfServiceAgreed: true})
+func (l *GoLego) RegisterAccount(ctx context.Context) (*acme.ExtendedAccount, error) {
+	return l.client.Registration.Register(ctx, registration.RegisterOptions{TermsOfServiceAgreed: true})
 }
 
-func (l *GoLego) generatePrivateKey(domain config.DomainsConfig) (crypto.PrivateKey, error) {
+func (l *GoLego) keyType(domain config.DomainsConfig) (certcrypto.KeyType, error) {
 	keyType := domain.GetKeyType(l.defaultKeyType)
-	key, err := generateCertPrivateKey(keyType)
+	legoKeyType, err := toLegoKeyType(keyType)
 	if err != nil {
-		return nil, fmt.Errorf("could not generate %s private key for domain %s: %w", keyType, domain.Domain, err)
+		return "", fmt.Errorf("can not use key type for domain %s: %w", domain.Domain, err)
 	}
-	log.Debug().Str("domain", domain.Domain).Str("keyType", keyType).Msg("Generated private key")
-	return key, nil
+	log.Debug().Str("domain", domain.Domain).Str("keyType", keyType).Msg("Using key type")
+	return legoKeyType, nil
 }
 
-func (l *GoLego) ObtainCert(domain config.DomainsConfig) (*certstorage.AcmeCertificate, error) {
-	key, err := l.generatePrivateKey(domain)
+func (l *GoLego) ObtainCert(ctx context.Context, domain config.DomainsConfig) (*certstorage.AcmeCertificate, error) {
+	keyType, err := l.keyType(domain)
 	if err != nil {
 		return nil, err
 	}
@@ -128,43 +129,45 @@ func (l *GoLego) ObtainCert(domain config.DomainsConfig) (*certstorage.AcmeCerti
 	domains := []string{domain.Domain}
 	domains = append(domains, domain.Sans...)
 	request := certificate.ObtainRequest{
-		Domains:    domains,
-		PrivateKey: key,
-		Bundle:     true,
+		Domains: domains,
+		KeyType: keyType,
+		Bundle:  true,
 	}
 
-	legoCert, err := l.client.Certificate.Obtain(request)
+	legoCert, err := l.client.Certificate.Obtain(ctx, request)
 	if err != nil {
 		return nil, err
 	}
-	acmeCert := fromLego(legoCert)
+	acmeCert := fromLego(domain.Domain, legoCert)
 	return &acmeCert, nil
 }
 
-func (l *GoLego) RenewCert(domain config.DomainsConfig, cert *certstorage.AcmeCertificate) (*certstorage.AcmeCertificate, error) {
+func (l *GoLego) RenewCert(ctx context.Context, domain config.DomainsConfig, cert *certstorage.AcmeCertificate) (*certstorage.AcmeCertificate, error) {
 	if cert == nil {
 		return nil, errors.New("empty certificate provided")
 	}
 
-	// always use a fresh private key of the configured type, so changes to the key type are applied on renewal
-	key, err := l.generatePrivateKey(domain)
+	keyType, err := l.keyType(domain)
 	if err != nil {
 		return nil, err
 	}
 
+	// without a private key and CSR, lego generates a fresh private key of the given type, so changes to the key
+	// type are applied on renewal
 	oldLego := toLego(cert)
+	oldLego.PrivateKey = nil
 	oldLego.CSR = nil
-	oldLego.PrivateKey = certcrypto.PEMEncode(key)
 	opts := &certificate.RenewOptions{
+		KeyType:        keyType,
 		Bundle:         true,
 		PreferredChain: "",
 		MustStaple:     false,
 	}
-	newlegoCert, err := l.client.Certificate.RenewWithOptions(oldLego, opts)
+	newlegoCert, err := l.client.Certificate.Renew(ctx, oldLego, opts)
 	if err != nil {
 		return nil, err
 	}
-	acmeCert := fromLego(newlegoCert)
+	acmeCert := fromLego(domain.Domain, newlegoCert)
 	return &acmeCert, nil
 }
 
@@ -174,7 +177,7 @@ func toLego(other *certstorage.AcmeCertificate) certificate.Resource {
 	}
 
 	return certificate.Resource{
-		Domain:            other.Domain,
+		Domains:           []string{other.Domain},
 		CertURL:           other.CertURL,
 		CertStableURL:     other.CertStableURL,
 		PrivateKey:        other.PrivateKey,
@@ -184,13 +187,15 @@ func toLego(other *certstorage.AcmeCertificate) certificate.Resource {
 	}
 }
 
-func fromLego(other *certificate.Resource) certstorage.AcmeCertificate {
+// fromLego converts lego's certificate resource. The domain is passed explicitly, as it determines where the
+// certificate is stored and must therefore not depend on the order of lego's domain list.
+func fromLego(domain string, other *certificate.Resource) certstorage.AcmeCertificate {
 	if nil == other {
 		return certstorage.AcmeCertificate{}
 	}
 
 	return certstorage.AcmeCertificate{
-		Domain:            other.Domain,
+		Domain:            domain,
 		CertURL:           other.CertURL,
 		CertStableURL:     other.CertStableURL,
 		PrivateKey:        fixLineBreaks(other.PrivateKey),

@@ -9,7 +9,7 @@ import (
 	"math/rand"
 	"time"
 
-	"github.com/go-acme/lego/v4/registration"
+	"github.com/go-acme/lego/v5/acme"
 	"github.com/rs/zerolog/log"
 	"github.com/soerenschneider/acmevault/internal/metrics"
 )
@@ -100,8 +100,8 @@ func (cert *AcmeCertificate) GetDurationUntilExpiry() (time.Duration, error) {
 
 type AcmeAccount struct {
 	Email        string
-	Key          crypto.PrivateKey
-	Registration *registration.Resource
+	Key          crypto.Signer
+	Registration *acme.ExtendedAccount
 }
 
 func (account AcmeAccount) IsInitialized() bool {
@@ -130,10 +130,10 @@ func (account AcmeAccount) GetEmail() string {
 	return account.Email
 }
 
-func (account AcmeAccount) GetRegistration() *registration.Resource {
+func (account AcmeAccount) GetRegistration() *acme.ExtendedAccount {
 	return account.Registration
 }
 
-func (account AcmeAccount) GetPrivateKey() crypto.PrivateKey {
+func (account AcmeAccount) GetPrivateKey() crypto.Signer {
 	return account.Key
 }

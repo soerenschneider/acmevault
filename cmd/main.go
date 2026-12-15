@@ -121,7 +121,7 @@ func run(conf config.AcmeVaultConfig, deps *deps) {
 		startTokenRenewal(ctx, deps.vaultTokenRenewer)
 	}
 
-	acmeClient, err := acme.NewGoLegoDealer(deps.storage, conf, deps.dnsProvider)
+	acmeClient, err := acme.NewGoLegoDealer(ctx, deps.storage, conf, deps.dnsProvider)
 	dieOnError(err, "Could not initialize acme client")
 
 	acmeVault, err := server.New(conf.Domains, acmeClient, deps.storage)

@@ -1,15 +1,25 @@
 package acme
 
 import (
+	"crypto"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rsa"
 	"testing"
 
+	"github.com/go-acme/lego/v5/certcrypto"
 	"github.com/soerenschneider/acmevault/internal/config"
 )
 
-func TestGenerateCertPrivateKey(t *testing.T) {
+func generateCertPrivateKey(keyType string) (crypto.Signer, error) {
+	legoKeyType, err := toLegoKeyType(keyType)
+	if err != nil {
+		return nil, err
+	}
+	return certcrypto.GeneratePrivateKey(legoKeyType)
+}
+
+func TestToLegoKeyType(t *testing.T) {
 	tests := []struct {
 		keyType string
 		rsaBits int
@@ -21,8 +31,9 @@ func TestGenerateCertPrivateKey(t *testing.T) {
 		{keyType: "rsa2048", wantErr: true},
 		{keyType: "rsa3072", wantErr: true},
 		{keyType: "ec256", wantErr: true},
-		{keyType: "2048", wantErr: true},
-		{keyType: "P256", wantErr: true},
+		{keyType: "RSA4096", wantErr: true},
+		{keyType: "EC384", wantErr: true},
+		{keyType: "MLDSA65", wantErr: true},
 		{keyType: "", wantErr: true},
 	}
 	for _, tt := range tests {

@@ -124,7 +124,7 @@ func (c *AcmeVault) obtainAndHandleCert(ctx context.Context, domain config.Domai
 		if err := c.checkWritePermission(ctx, domain.Domain); err != nil {
 			return err
 		}
-		renewed, err := c.acmeClient.RenewCert(domain, read)
+		renewed, err := c.acmeClient.RenewCert(ctx, domain, read)
 		metrics.CertificatesRenewals.Inc()
 		if err != nil {
 			metrics.CertificatesRenewErrors.Inc()
@@ -151,7 +151,7 @@ func (c *AcmeVault) obtainCert(ctx context.Context, domain config.DomainsConfig)
 	}
 
 	log.Info().Str("domain", domain.Domain).Msg("Trying to obtain cert from configured ACME provider")
-	obtained, err := c.acmeClient.ObtainCert(domain)
+	obtained, err := c.acmeClient.ObtainCert(ctx, domain)
 	metrics.CertificatesRetrieved.Inc()
 	if err != nil {
 		metrics.CertificatesRetrievalErrors.Inc()
