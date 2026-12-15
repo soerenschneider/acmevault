@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.16.0](https://github.com/soerenschneider/acmevault/compare/v1.15.2...v1.16.0) (2026-12-15)
+
+
+### Features
+
+* allow specifying key type per cert and globally ([8828031](https://github.com/soerenschneider/acmevault/commit/8828031e5f024d4fe8fbed4664082f84c70d3f8c))
+
 ## [1.15.2](https://github.com/soerenschneider/acmevault/compare/v1.15.1...v1.15.2) (2026-12-07)
 
 
