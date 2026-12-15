@@ -177,7 +177,7 @@ func (m *MockAcmeDealer) ObtainCert(domains config.DomainsConfig) (*certstorage.
 	return args.Get(0).(*certstorage.AcmeCertificate), args.Error(1)
 }
 
-func (m *MockAcmeDealer) RenewCert(cert *certstorage.AcmeCertificate) (*certstorage.AcmeCertificate, error) {
+func (m *MockAcmeDealer) RenewCert(domain config.DomainsConfig, cert *certstorage.AcmeCertificate) (*certstorage.AcmeCertificate, error) {
 	args := m.Called()
 	if nil == args.Get(0) {
 		return nil, args.Error(1)

@@ -42,6 +42,7 @@ func TestAcmeVaultServerConfigFromFile(t *testing.T) {
 					},
 				},
 				MetricsAddr: "127.0.0.1:9112",
+				KeyType:     DefaultKeyType,
 			},
 			wantErr: false,
 		},
@@ -73,6 +74,7 @@ func TestAcmeVaultServerConfigFromFile(t *testing.T) {
 					},
 				},
 				MetricsAddr: "127.0.0.1:9112",
+				KeyType:     DefaultKeyType,
 			},
 			wantErr: false,
 		},
@@ -101,6 +103,7 @@ func TestAcmeVaultServerConfig_Validate(t *testing.T) {
 		IntervalSeconds      int
 		Domains              []DomainsConfig
 		MetricsAddr          string
+		KeyType              string
 	}
 	tests := []struct {
 		name    string
@@ -134,6 +137,7 @@ func TestAcmeVaultServerConfig_Validate(t *testing.T) {
 					},
 				},
 				MetricsAddr: "127.0.0.1:9100",
+				KeyType:     DefaultKeyType,
 			},
 			wantErr: false,
 		},
@@ -333,11 +337,75 @@ func TestAcmeVaultServerConfig_Validate(t *testing.T) {
 				IntervalSeconds:      tt.fields.IntervalSeconds,
 				Domains:              tt.fields.Domains,
 				MetricsAddr:          tt.fields.MetricsAddr,
+				KeyType:              tt.fields.KeyType,
 			}
 			if err := conf.Validate(); (err != nil) != tt.wantErr {
 				t.Errorf("Validate() error = %v, wantErr %v", err, tt.wantErr)
 			}
 		})
+	}
+}
+
+func TestAcmeVaultServerConfig_ValidateKeyType(t *testing.T) {
+	tests := []struct {
+		name          string
+		keyType       string
+		domainKeyType string
+		wantErr       bool
+	}{
+		{name: "rsa4096", keyType: KeyTypeRsa4096},
+		{name: "rsa8192", keyType: KeyTypeRsa8192},
+		{name: "ec384", keyType: KeyTypeEc384},
+		{name: "domain override", keyType: KeyTypeRsa4096, domainKeyType: KeyTypeEc384},
+		{name: "global key type empty falls back to default", keyType: ""},
+		{name: "global rsa2048 is insecure", keyType: "rsa2048", wantErr: true},
+		{name: "global rsa3072 is not allowed", keyType: "rsa3072", wantErr: true},
+		{name: "global ec256 is insecure", keyType: "ec256", wantErr: true},
+		{name: "global lego notation is rejected", keyType: "4096", wantErr: true},
+		{name: "global unknown key type", keyType: "ed25519", wantErr: true},
+		{name: "domain rsa2048 is insecure", keyType: KeyTypeRsa4096, domainKeyType: "rsa2048", wantErr: true},
+		{name: "domain rsa3072 is not allowed", keyType: KeyTypeRsa4096, domainKeyType: "rsa3072", wantErr: true},
+		{name: "domain ec256 is insecure", keyType: KeyTypeRsa4096, domainKeyType: "ec256", wantErr: true},
+		{name: "domain unknown key type", keyType: KeyTypeRsa4096, domainKeyType: "P256", wantErr: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			conf := getDefaultConfig()
+			conf.Vault = VaultConfig{
+				Token:        "token",
+				Addr:         "https://my-vault",
+				PathPrefix:   "bla",
+				AuthMethod:   "token",
+				Kv2MountPath: "secret",
+				AwsMountPath: "aws",
+				AwsRole:      "acmevault",
+			}
+			conf.AcmeEmail = "ac@me.com"
+			conf.KeyType = tt.keyType
+			conf.Domains = []DomainsConfig{{Domain: "valid.domain", KeyType: tt.domainKeyType}}
+
+			if err := conf.Validate(); (err != nil) != tt.wantErr {
+				t.Errorf("Validate() error = %v, wantErr %v", err, tt.wantErr)
+			}
+		})
+	}
+}
+
+func TestAcmeVaultConfig_GetKeyType(t *testing.T) {
+	if got := (AcmeVaultConfig{}).GetKeyType(); got != DefaultKeyType {
+		t.Errorf("GetKeyType() = %v, want %v", got, DefaultKeyType)
+	}
+	if got := (AcmeVaultConfig{KeyType: KeyTypeEc384}).GetKeyType(); got != KeyTypeEc384 {
+		t.Errorf("GetKeyType() = %v, want %v", got, KeyTypeEc384)
+	}
+}
+
+func TestDomainsConfig_GetKeyType(t *testing.T) {
+	if got := (DomainsConfig{}).GetKeyType(KeyTypeRsa4096); got != KeyTypeRsa4096 {
+		t.Errorf("GetKeyType() = %v, want %v", got, KeyTypeRsa4096)
+	}
+	if got := (DomainsConfig{KeyType: KeyTypeEc384}).GetKeyType(KeyTypeRsa4096); got != KeyTypeEc384 {
+		t.Errorf("GetKeyType() = %v, want %v", got, KeyTypeEc384)
 	}
 }
 

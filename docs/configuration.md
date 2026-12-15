@@ -9,12 +9,14 @@ email: my@email.tld
 acmeUrl: https://acme-staging-v02.api.letsencrypt.org/directory
 intervalSeconds: 43200
 metricsAddr: 127.0.0.1:9112
+keyType: rsa4096
 domains:
   - domain: domain1.tld
     sans:
       - domain3.tld
       - domain4.tld
   - domain: domain2.tld
+    keyType: ec384
 vault:
   addr: https://vault:8200
   authMethod: approle
@@ -38,6 +40,7 @@ vault:
 | acmeDnsProvider      | ACMEVAULT_ACME_DNS_PROVIDER         | Currently ignored, Route53 is always used                                                                    |                                                  | N         |
 | intervalSeconds      | ACMEVAULT_INTERVAL_SECONDS          | Interval between checks of all certificates, between 3600 and 86400                                          | 43200                                            | N         |
 | metricsAddr          | ACMEVAULT_METRICS_ADDR              | Address to serve Prometheus metrics on (`/metrics`). Set to an empty string to disable                       | 127.0.0.1:9112                                   | N         |
+| keyType              | ACMEVAULT_KEY_TYPE                  | Private key type for all certificates, one of `rsa4096`, `rsa8192`, `ec384`, see [Key types](#key-types)            | rsa4096                                          | N         |
 | verbose              | ACMEVAULT_VERBOSE                   | Enable debug logging                                                                                         | false                                            | N         |
 | domains              |                                     | List of certificates to issue, see [Domains](#domains)                                                       |                                                  | Y         |
 | vault                |                                     | Vault configuration, see [Vault](#vault)                                                                     |                                                  | Y         |
@@ -48,6 +51,18 @@ vault:
 |---------|-----------------------------------------------------|------------------------------|-----------|
 | domain  | FQDN of the certificate's common name               | domain1.tld                  | Y         |
 | sans    | List of FQDNs to add as Subject Alternative Names   | [domain3.tld, domain4.tld]   | N         |
+| keyType | Private key type of this certificate, overrides the global `keyType` | ec384       | N         |
+
+### Key types
+
+| Key type  | Description               |
+|-----------|---------------------------|
+| `rsa4096` | RSA, 4096 bits (default)  |
+| `rsa8192` | RSA, 8192 bits            |
+| `ec384`   | ECDSA, curve P-384        |
+
+Insecure key types (RSA with less than 4096 bits, EC with 256 bits or less) are not supported. A new private key is
+generated for every issued or renewed certificate, so a changed key type takes effect with the next renewal.
 
 ### Vault
 

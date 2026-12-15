@@ -124,7 +124,7 @@ func (c *AcmeVault) obtainAndHandleCert(ctx context.Context, domain config.Domai
 		if err := c.checkWritePermission(ctx, domain.Domain); err != nil {
 			return err
 		}
-		renewed, err := c.acmeClient.RenewCert(read)
+		renewed, err := c.acmeClient.RenewCert(domain, read)
 		metrics.CertificatesRenewals.Inc()
 		if err != nil {
 			metrics.CertificatesRenewErrors.Inc()
