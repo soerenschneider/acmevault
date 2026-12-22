@@ -38,7 +38,7 @@ jobs:
       # empty if nothing is to be released
       tag: ${{ steps.tag.outputs.tag }}
     steps:
-      - uses: googleapis/release-please-action@v5.0.0
+      - uses: googleapis/release-please-action@v5.0.3
         id: release
         if: ${{ github.event_name == 'push' }}
         with:
